@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tradex Arena — Desk &amp; Squad Test</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen p-4">
+  <div class="max-w-md mx-auto space-y-4">
+    <header class="flex items-center justify-between bg-slate-900 border border-slate-800 rounded-2xl p-4">
+      <div>
+        <h1 class="font-extrabold text-base">Tradex Arena</h1>
+        <p class="text-xs text-cyan-300">Desk Squad + Worker Ledger Test</p>
+      </div>
+      <div class="text-right">
+        <p class="text-[10px] text-slate-400 uppercase">Ledger XP</p>
+        <p id="xp-val" class="text-lg font-black text-amber-300">0</p>
+      </div>
+    </header>
+
+    <section class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-2.5">
+      <p class="text-xs font-bold text-slate-300">Cloudflare Worker Config</p>
+      <input id="worker-url" type="url" placeholder="https://tradex-arena-worker.xxx.workers.dev" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs" />
+      <div class="flex gap-2">
+        <input id="demo-user" type="text" value="user_alice" class="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs" />
+        <button id="load-state-btn" class="px-3 py-2 rounded-xl bg-cyan-400 text-slate-950 font-bold text-xs">Sync</button>
+      </div>
+    </section>
+
+    <section class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+      <div class="flex items-center justify-between">
+        <h2 class="font-bold text-sm">Range Bracket Commit</h2>
+        <span id="bracket-badge" class="text-xs text-emerald-300 font-semibold">±0.40%</span>
+      </div>
+      <input id="bracket-width" type="range" min="15" max="90" value="40" class="w-full accent-amber-400" />
+      <button id="commit-btn" class="w-full py-2.5 rounded-xl bg-amber-400 text-slate-950 font-extrabold text-xs">
+        Commit Round &amp; Sync Squad
+      </button>
+    </section>
+
+    <section class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+      <div class="flex items-center justify-between">
+        <h2 class="font-bold text-sm">Desk Squad (Max 5)</h2>
+        <span id="quorum-text" class="text-xs font-bold text-cyan-300">0 / 3 Today</span>
+      </div>
+
+      <div class="flex gap-2">
+        <button id="create-squad-btn" class="flex-1 py-2 rounded-xl bg-slate-800 border border-slate-700 text-xs font-bold">Create Squad</button>
+        <input id="join-code" type="text" placeholder="SQ-XXXXX" class="w-28 px-2.5 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs uppercase" />
+        <button id="join-squad-btn" class="px-3 py-2 rounded-xl bg-emerald-400 text-slate-950 text-xs font-bold">Join</button>
+      </div>
+
+      <div class="bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs space-y-1">
+        <p>Code: <span id="squad-code" class="font-mono text-amber-300">—</span></p>
+        <p>Members: <span id="squad-members" class="text-slate-200">—</span></p>
+        <p>Squad Pool XP: <span id="squad-pool" class="text-cyan-300 font-bold">0</span></p>
+      </div>
+
+      <div class="flex gap-2">
+        <input id="invite-link" readonly value="https://tradexarena.example/?squad=SQ-DEMO" class="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-[11px]" />
+        <button id="copy-invite-btn" class="px-3 py-1.5 rounded-lg bg-slate-800 text-xs font-bold">Copy</button>
+        <button id="sim-join-btn" class="px-2.5 py-1.5 rounded-lg bg-slate-800 text-[11px] text-slate-300">+ Sim Join</button>
+      </div>
+    </section>
+
+    <p id="status-log" class="text-xs text-slate-400 px-1">Ready.</p>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const STORAGE = "tradex_github_test_v1";
+    const saved = JSON.parse(localStorage.getItem(STORAGE) || "{}");
+    if (saved.workerUrl) $("worker-url").value = saved.workerUrl;
+    if (saved.demoUser) $("demo-user").value = saved.demoUser;
+
+    function log(msg) { $("status-log").textContent = msg; }
+
+    function cfg() {
+      const workerUrl = $("worker-url").value.trim().replace(/\/+$/, "");
+      const demoUser = $("demo-user").value.trim() || "user_alice";
+      localStorage.setItem(STORAGE, JSON.stringify({ workerUrl, demoUser }));
+      return { workerUrl, demoUser };
+    }
+
+    async function api(path, method = "GET", body = null) {
+      const { workerUrl, demoUser } = cfg();
+      if (!workerUrl) throw new Error("Enter Cloudflare Worker URL first");
+      const res = await fetch(workerUrl + path, {
+        method,
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer demo:" + demoUser,
+        },
+        body: body ? JSON.stringify(body) : null,
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || "Request failed");
+      return data;
+    }
+
+    function renderSquad(squad, activeCount = 0, quorum = 3) {
+      if (!squad) return;
+      $("squad-code").textContent = squad.code;
+      $("squad-members").textContent = `${squad.members.length}/5 (${squad.members.join(", ")})`;
+      $("squad-pool").textContent = squad.poolXp;
+      $("quorum-text").textContent = `${activeCount} / ${quorum} Today`;
+      $("invite-link").value = `${location.origin}${location.pathname}?squad=${squad.code}`;
+    }
+
+    $("bracket-width").addEventListener("input", () => {
+      $("bracket-badge").textContent = `±${(Number($("bracket-width").value) / 100).toFixed(2)}%`;
+    });
+
+    $("load-state-btn").addEventListener("click", async () => {
+      try {
+        const d = await api("/state");
+        $("xp-val").textContent = d.user.xp;
+        const today = d.squad?.dailyCompleted?.[d.day]?.length || 0;
+        renderSquad(d.squad, today, d.quorumTarget);
+        log("Synced with Worker.");
+      } catch (e) { log(e.message); }
+    });
+
+    $("create-squad-btn").addEventListener("click", async () => {
+      try {
+        const d = await api("/squad/create", "POST", {});
+        renderSquad(d.squad, 1, 3);
+        log("Created squad " + d.squad.code);
+      } catch (e) { log(e.message); }
+    });
+
+    $("join-squad-btn").addEventListener("click", async () => {
+      try {
+        const d = await api("/squad/join", "POST", { code: $("join-code").value });
+        renderSquad(d.squad, 0, 3);
+        log("Joined squad " + d.squad.code);
+      } catch (e) { log(e.message); }
+    });
+
+    $("commit-btn").addEventListener("click", async () => {
+      try {
+        const d = await api("/squad/sync", "POST", { activityType: "bracket" });
+        $("xp-val").textContent = d.userXp;
+        renderSquad(d.squad, d.activeMembersToday, d.quorumTarget);
+        log(d.bonusAwarded ? `Quorum hit! +${d.bonusAwarded} XP` : "Bracket synced.");
+      } catch (e) { log(e.message); }
+    });
+
+    $("copy-invite-btn").addEventListener("click", async () => {
+      await navigator.clipboard?.writeText($("invite-link").value);
+      log("Invite link copied.");
+    });
+
+    $("sim-join-btn").addEventListener("click", () => {
+      log("UI test only: switch Demo User (e.g. user_bob, user_carol) and click Join.");
+    });
+  </script>
+</body>
+</html>
