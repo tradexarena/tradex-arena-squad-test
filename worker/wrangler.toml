@@ -4,7 +4,7 @@ compatibility_date = "2026-01-01"
 
 [[kv_namespaces]]
 binding = "LEDGER_KV"
-id = "309cc5a6657e45a969a41adafabcdb00"
+id = "456dbadd728a43458c1594fc830067e0"
 
 [vars]
 DEMO_AUTH = "true"
