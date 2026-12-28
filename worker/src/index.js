@@ -12,8 +12,10 @@ const CORS = {
   "Content-Type": "application/json",
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Telegram-Init-Data",
 };
+
+const encoder = new TextEncoder();
 
 function todayKey() {
   return new Date().toISOString().slice(0, 10);
@@ -27,14 +29,77 @@ function json(data, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: CORS });
 }
 
+async function hmacSha256Raw(keyBytes, data) {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    keyBytes,
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, encoder.encode(data));
+  return new Uint8Array(sig);
+}
+
+function toHex(bytes) {
+  return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function timingSafeEqualHex(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+async function verifyTelegramInitData(initData, botToken, maxAgeSec = 86400) {
+  if (!initData || !botToken) return null;
+
+  const params = new URLSearchParams(initData);
+  const hash = params.get("hash");
+  if (!hash) return null;
+
+  const authDate = Number(params.get("auth_date") || 0);
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (!authDate || nowSec - authDate > maxAgeSec) return null;
+
+  const pairs = [];
+  for (const [k, v] of params.entries()) {
+    if (k !== "hash") pairs.push(`${k}=${v}`);
+  }
+  pairs.sort();
+  const dataCheckString = pairs.join("\n");
+
+  const secretKey = await hmacSha256Raw(encoder.encode("WebAppData"), botToken);
+  const computedHex = toHex(await hmacSha256Raw(secretKey, dataCheckString));
+  if (!timingSafeEqualHex(computedHex, hash.toLowerCase())) return null;
+
+  const userRaw = params.get("user");
+  if (!userRaw) return null;
+
+  try {
+    const tgUser = JSON.parse(userRaw);
+    if (!tgUser?.id) return null;
+    return { id: String(tgUser.id), tgUser };
+  } catch {
+    return null;
+  }
+}
+
 async function resolveUser(request, env) {
+  const initData = request.headers.get("X-Telegram-Init-Data") || "";
+  if (initData && env.BOT_TOKEN) {
+    const tgAuth = await verifyTelegramInitData(initData, env.BOT_TOKEN);
+    if (tgAuth?.id) return { id: tgAuth.id, source: "telegram" };
+  }
+
   const auth = request.headers.get("Authorization") || "";
   const token = auth.replace(/^Bearer\s+/i, "").trim();
   if (!token) return null;
 
   if (env.DEMO_AUTH === "true" && token.startsWith("demo:")) {
     const id = token.slice(5).replace(/[^a-zA-Z0-9_-]/g, "") || "user_demo";
-    return { id };
+    return { id, source: "demo" };
   }
 
   const raw = await env.LEDGER_KV.get(`sess:${token}`);
